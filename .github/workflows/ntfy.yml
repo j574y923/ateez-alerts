@@ -13,6 +13,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Diagnose checkout state
+        run: |
+          echo "Branch: $GITHUB_REF"
+          echo "Commit: $GITHUB_SHA"
+          git rev-parse HEAD
+          git ls-tree HEAD -- seen.json
+          ls -la seen.json || true          
       - run: python3 ateez_ntfy.py
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
