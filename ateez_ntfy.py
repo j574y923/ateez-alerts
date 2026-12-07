@@ -1,3 +1,53 @@
+#!/usr/bin/env python3
+"""Watch the official ATEEZ RSS feed and push new keyword matches to an ntfy topic.
+
+Run it on a schedule (GitHub Actions, cron, launchd). It remembers which posts it has
+already sent in a small JSON file, so each post is pushed once. The first run only
+records what is already in the feed (no flood of old posts); use --test to push the
+newest match right away. Standard library only.
+
+  python3 ateez_ntfy.py --topic ateez-xxxx              # normal run
+  python3 ateez_ntfy.py --topic ateez-xxxx --test       # push the newest match now
+  python3 ateez_ntfy.py --dry-run                       # just list matches
+  NTFY_TOPIC=ateez-xxxx python3 ateez_ntfy.py           # topic from env
+"""
+import argparse, json, os, re, sys, urllib.request
+import xml.etree.ElementTree as ET
+
+FEED = "https://ateez.kqent.com/rss.xml"
+NTFY = "https://ntfy.sh"
+# Matching ignores case, spaces and hyphens ("presale" matches "Pre-Sale", "예약판매" matches "예약 판매").
+KEYWORDS = ["presale", "선예매", "survey", "설문", "서베이", "preorder", "예약판매", "album", "앨범"]
+UA = {"User-Agent": "Mozilla/5.0 (ateez-ntfy)"}
+
+
+def norm(s):
+    return re.sub(r"[\s\-_]+", "", (s or "").lower())
+
+
+def fetch_items():
+    xml = urllib.request.urlopen(urllib.request.Request(FEED, headers=UA), timeout=30).read()
+    for it in ET.fromstring(xml).iter("item"):
+        link = (it.findtext("link") or "").strip()
+        yield {"id": (it.findtext("guid") or link).strip(), "title": (it.findtext("title") or "").strip(),
+               "link": link, "desc": it.findtext("description") or "", "date": it.findtext("pubDate") or ""}
+
+
+def matched(item, keywords):
+    text = norm(item["title"] + " " + item["desc"])
+    return [k for k in keywords if norm(k) in text]
+
+
+def push(topic, item, hits):
+    body = json.dumps({"topic": topic, "title": f"ATEEZ: {', '.join(hits)}", "message": item["title"],
+                       "click": item["link"], "tags": ["bell"]}).encode()
+    req = urllib.request.Request(NTFY, data=body, headers={**UA, "Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=30).read()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--topic", default=os.environ.get("NTFY_TOPIC"), help="ntfy topic (or env NTFY_TOPIC)")
     ap.add_argument("-k", "--keyword", action="append", help="override keywords (repeatable)")
     ap.add_argument("--state", default="seen.json", help="file that remembers sent posts")
     ap.add_argument("--dry-run", action="store_true", help="list matches, send nothing, save nothing")
